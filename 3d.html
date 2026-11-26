@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>聖誕快樂 Merry Christmas</title>
+    <!-- 引入 Tailwind CSS 用於 UI 排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Noto+Serif+TC:wght@400;700&display=swap" rel="stylesheet">
+    <!-- 引入 Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 引入 GSAP 用於流暢的互動動畫 (點擊裝飾品時) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050510; /* 深邃的夜空藍 */
+            font-family: 'Noto Serif TC', 'Cinzel', serif;
+        }
+        
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none; /* 讓點擊事件穿透到下方的 Canvas */
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 2rem;
+        }
+
+        .glow-text {
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5), 
+                         0 0 20px rgba(255, 215, 0, 0.4), 
+                         0 0 30px rgba(255, 215, 0, 0.2);
+        }
+
+        .instruction-box {
+            background: rgba(0, 0, 0, 0.4);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255,255,255,0.2);
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+
+        /* 簡單的淡入動畫 */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 2s ease-out forwards;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- UI 覆蓋層 -->
+    <div id="ui-layer">
+        <div class="text-center mt-10 sm:mt-16 animate-fade-in">
+            <h1 class="text-5xl sm:text-7xl font-bold text-white mb-2 glow-text tracking-widest">聖誕快樂</h1>
+            <h2 class="text-2xl sm:text-4xl text-yellow-200 font-light tracking-[0.2em] font-['Cinzel']">MERRY CHRISTMAS</h2>
+        </div>
+        
+        <div class="flex justify-center mb-8 animate-fade-in" style="animation-delay: 1s; opacity: 0;">
+            <div class="instruction-box px-6 py-3 rounded-full text-white text-sm sm:text-base tracking-wide flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-yellow-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
+                </svg>
+                移動滑鼠觀看四周，並試著點擊樹上的裝飾球！
+            </div>
+        </div>
+    </div>
+
+    <!-- 3D 畫布容器 -->
+    <div id="canvas-container"></div>
+
+    <script>
+        // --- 核心變數設定 ---
+        let scene, camera, renderer;
+        let treeGroup, snowParticles;
+        let mouseX = 0, mouseY = 0;
+        let targetX = 0, targetY = 0;
+        const windowHalfX = window.innerWidth / 2;
+        const windowHalfY = window.innerHeight / 2;
+        
+        // 用於互動的 Raycaster
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        const ornaments = []; // 儲存所有裝飾球以便進行點擊偵測
+
+        // 色彩盤 (裝飾球顏色)
+        const colors = [0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xffa500, 0xff69b4];
+
+        init();
+        animate();
+
+        function init() {
+            // 1. 初始化場景
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            // 添加一點霧氣，讓背景更深邃
+            scene.fog = new THREE.FogExp2(0x050510, 0.02);
+
+            // 2. 初始化相機
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 5, 20);
+
+            // 3. 初始化渲染器
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            // 開啟陰影
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // 4. 建立光源
+            // 全局環境光
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+            scene.add(ambientLight);
+
+            // 定向光 (模擬月光/主光源)
+            const dirLight = new THREE.DirectionalLight(0xaabbff, 0.8);
+            dirLight.position.set(10, 20, 10);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            scene.add(dirLight);
+
+            // 樹頂星星的點光源
+            const starLight = new THREE.PointLight(0xffdf00, 1.5, 20);
+            starLight.position.set(0, 11, 0);
+            scene.add(starLight);
+
+            // 5. 建立物件
+            createTree();
+            createPresents();
+            createSnow();
+            createGround();
+
+            // 6. 事件監聽
+            window.addEventListener('resize', onWindowResize);
+            
+            // 滑鼠移動效果
+            document.addEventListener('mousemove', onDocumentMouseMove);
+            // 觸控移動效果
+            document.addEventListener('touchmove', onDocumentTouchMove, { passive: false });
+            
+            // 點擊/觸控 互動事件
+            window.addEventListener('click', onClick);
+            window.addEventListener('touchstart', onTouchStart, { passive: false });
+        }
+
+        function createTree() {
+            treeGroup = new THREE.Group();
+
+            // 樹幹
+            const trunkGeo = new THREE.CylinderGeometry(0.6, 0.8, 2, 16);
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621, roughness: 0.9 });
+            const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+            trunk.position.y = 1;
+            trunk.castShadow = true;
+            trunk.receiveShadow = true;
+            treeGroup.add(trunk);
+
+            // 樹葉 (三層圓錐)
+            const leafMat = new THREE.MeshStandardMaterial({ 
+                color: 0x0f5a28, 
+                roughness: 0.8,
+                metalness: 0.1
+            });
+
+            const levels = 3;
+            for (let i = 0; i < levels; i++) {
+                const radius = 4 - i * 0.8;
+                const height = 5 - i * 0.5;
+                const yPos = 3 + i * 2.5;
+                
+                const coneGeo = new THREE.ConeGeometry(radius, height, 32);
+                const cone = new THREE.Mesh(coneGeo, leafMat);
+                cone.position.y = yPos;
+                cone.castShadow = true;
+                cone.receiveShadow = true;
+                treeGroup.add(cone);
+
+                // 在每層樹葉上隨機添加裝飾球
+                addOrnamentsToCone(radius, yPos, height);
+            }
+
+            // 樹頂星星
+            const starGeo = new THREE.OctahedronGeometry(0.8, 0);
+            const starMat = new THREE.MeshStandardMaterial({ 
+                color: 0xffdf00, 
+                emissive: 0xffaa00,
+                emissiveIntensity: 0.8,
+                roughness: 0.2,
+                metalness: 1
+            });
+            const star = new THREE.Mesh(starGeo, starMat);
+            star.position.y = 10.5;
+            treeGroup.add(star);
+
+            scene.add(treeGroup);
+        }
+
+        function addOrnamentsToCone(radius, yPos, height) {
+            const ornamentCount = Math.floor(radius * 4); // 根據半徑決定數量
+            const ornamentGeo = new THREE.SphereGeometry(0.3, 16, 16);
+            
+            for (let i = 0; i < ornamentCount; i++) {
+                // 隨機選擇顏色
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                const ornamentMat = new THREE.MeshStandardMaterial({ 
+                    color: color,
+                    roughness: 0.1,
+                    metalness: 0.8
+                });
+                const ornament = new THREE.Mesh(ornamentGeo, ornamentMat);
+                
+                // 隨機分佈在圓錐表面
+                const angle = Math.random() * Math.PI * 2;
+                // 隨機高度 (相對於圓錐底部)
+                const h = Math.random() * height;
+                // 根據高度計算該處的半徑
+                const r = radius * (1 - h / height) + 0.1; // +0.1 讓它稍微凸出樹葉
+
+                ornament.position.x = Math.cos(angle) * r;
+                ornament.position.y = yPos - height/2 + h;
+                ornament.position.z = Math.sin(angle) * r;
+                
+                ornament.castShadow = true;
+                
+                // 保存原始顏色和縮放，用於動畫恢復
+                ornament.userData = { 
+                    originalColor: color,
+                    baseScale: 1
+                };
+
+                treeGroup.add(ornament);
+                ornaments.push(ornament); // 加入互動陣列
+            }
+        }
+
+        function createPresents() {
+            const presentGeo = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+            
+            for(let i=0; i<5; i++) {
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                const presentMat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.5 });
+                const present = new THREE.Mesh(presentGeo, presentMat);
+                
+                const angle = (i / 5) * Math.PI * 2;
+                const radius = 3 + Math.random() * 1.5;
+                
+                present.position.x = Math.cos(angle) * radius;
+                present.position.y = 0.75;
+                present.position.z = Math.sin(angle) * radius;
+                
+                present.rotation.y = Math.random() * Math.PI;
+                present.castShadow = true;
+                present.receiveShadow = true;
+                
+                scene.add(present);
+            }
+        }
+
+        function createSnow() {
+            const particleCount = 1500;
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(particleCount * 3);
+            const velocities = [];
+
+            for (let i = 0; i < particleCount; i++) {
+                // 隨機位置
+                positions[i * 3] = (Math.random() - 0.5) * 40;     // x
+                positions[i * 3 + 1] = Math.random() * 30;         // y
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 40; // z
+
+                // 隨機下落速度
+                velocities.push({
+                    y: -(Math.random() * 0.05 + 0.02),
+                    x: (Math.random() - 0.5) * 0.02
+                });
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+
+            // 雪花材質 (簡單的白色發光點)
+            const material = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.15,
+                transparent: true,
+                opacity: 0.8,
+                blending: THREE.AdditiveBlending
+            });
+
+            snowParticles = new THREE.Points(geometry, material);
+            snowParticles.userData = { velocities: velocities };
+            scene.add(snowParticles);
+        }
+
+        function createGround() {
+            const groundGeo = new THREE.PlaneGeometry(100, 100);
+            const groundMat = new THREE.MeshStandardMaterial({ 
+                color: 0xeeeeee, 
+                roughness: 0.8,
+                metalness: 0.2
+            });
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+        }
+
+        // --- 互動邏輯 ---
+
+        function interact(clientX, clientY) {
+            // 將滑鼠座標轉換為設備標準化座標 (NDC) [-1, 1]
+            mouse.x = (clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(clientY / window.innerHeight) * 2 + 1;
+
+            // 透過相機和滑鼠位置更新射線
+            raycaster.setFromCamera(mouse, camera);
+
+            // 計算物體和射線的焦點 (只檢查裝飾品)
+            const intersects = raycaster.intersectObjects(ornaments);
+
+            if (intersects.length > 0) {
+                const object = intersects[0].object;
+                
+                // 1. 隨機變換顏色
+                const newColor = colors[Math.floor(Math.random() * colors.length)];
+                object.material.color.setHex(newColor);
+                
+                // 2. 放大彈跳動畫 (使用 GSAP)
+                gsap.killTweensOf(object.scale); // 取消之前的動畫避免衝突
+                
+                // 放大
+                gsap.to(object.scale, {
+                    x: 1.8, y: 1.8, z: 1.8,
+                    duration: 0.2,
+                    ease: "power2.out",
+                    onComplete: () => {
+                        // 彈回原狀
+                        gsap.to(object.scale, {
+                            x: 1, y: 1, z: 1,
+                            duration: 0.6,
+                            ease: "elastic.out(1, 0.3)"
+                        });
+                    }
+                });
+            }
+        }
+
+        function onClick(event) {
+            interact(event.clientX, event.clientY);
+        }
+
+        function onTouchStart(event) {
+            if(event.touches.length > 0) {
+                interact(event.touches[0].clientX, event.touches[0].clientY);
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onDocumentMouseMove(event) {
+            mouseX = (event.clientX - windowHalfX) * 0.05;
+            mouseY = (event.clientY - windowHalfY) * 0.05;
+        }
+
+        function onDocumentTouchMove(event) {
+            if (event.touches.length === 1) {
+                mouseX = (event.touches[0].pageX - windowHalfX) * 0.05;
+                mouseY = (event.touches[0].pageY - windowHalfY) * 0.05;
+            }
+        }
+
+        // --- 動畫循環 ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // 1. 平滑更新相機位置 (創造視差動感)
+            targetX = mouseX;
+            targetY = mouseY;
+            camera.position.x += (targetX - camera.position.x) * 0.02;
+            camera.position.y += (-targetY - camera.position.y + 5) * 0.02; // +5 是基礎高度
+            camera.lookAt(scene.position);
+
+            // 2. 讓聖誕樹緩慢旋轉
+            if (treeGroup) {
+                treeGroup.rotation.y += 0.002;
+            }
+
+            // 3. 更新雪花粒子位置
+            if (snowParticles) {
+                const positions = snowParticles.geometry.attributes.position.array;
+                const velocities = snowParticles.userData.velocities;
+
+                for (let i = 0; i < velocities.length; i++) {
+                    positions[i * 3] += velocities[i].x;     // x 軸飄動
+                    positions[i * 3 + 1] += velocities[i].y; // y 軸下落
+
+                    // 如果雪花落到地面以下，重置到頂部
+                    if (positions[i * 3 + 1] < 0) {
+                        positions[i * 3 + 1] = 30;
+                        positions[i * 3] = (Math.random() - 0.5) * 40;
+                    }
+                }
+                // 標記位置已更新，需要重新渲染
+                snowParticles.geometry.attributes.position.needsUpdate = true;
+                // 讓整個粒子系統稍微旋轉，增加亂數感
+                snowParticles.rotation.y += 0.001;
+            }
+
+            // 渲染場景
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
